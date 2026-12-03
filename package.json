@@ -1,0 +1,32 @@
+{
+  "name": "leggio",
+  "version": "1.0.0",
+  "description": "Leggio digitale per chitarra: importa PDF/foto con accordi, trasponi e suona.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gadaletagiovanni96-crypto/leggio.git"
+  },
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/gadaletagiovanni96-crypto/leggio/issues"
+  },
+  "homepage": "https://github.com/gadaletagiovanni96-crypto/leggio#readme",
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "@tesseract.js-data/ita": "^1.0.0",
+    "express": "^5.3.0",
+    "mongodb": "^7.9.1",
+    "pdfjs-dist": "^6.5.438",
+    "tesseract.js": "^7.0.0",
+    "tesseract.js-core": "^7.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "private": true
+}

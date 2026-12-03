@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: leggio
+    runtime: node
+    plan: free
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      # Facoltativo: sincronizzazione tra dispositivi (es. MongoDB Atlas)
+      - key: MONGODB_URI
+        sync: false
+      # Facoltativo: codice richiesto ai dispositivi per sincronizzare
+      - key: SYNC_TOKEN
+        sync: false

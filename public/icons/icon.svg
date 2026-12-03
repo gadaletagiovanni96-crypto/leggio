@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="0" fill="#1d2433"/>
+  <g fill="none" stroke="#fb923c" stroke-width="22" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M136 132h240v196H136z" fill="#fff7ed" stroke="#fb923c"/>
+    <path d="M256 328v80M196 420l60-12 60 12"/>
+  </g>
+  <g fill="#1d2433" font-family="Helvetica, Arial, sans-serif" font-weight="800">
+    <text x="164" y="196" font-size="52" fill="#c2410c">C</text>
+    <text x="276" y="196" font-size="52" fill="#c2410c">Am</text>
+  </g>
+  <g stroke="#94a3b8" stroke-width="14" stroke-linecap="round">
+    <path d="M166 236h180M166 282h130"/>
+  </g>
+</svg>
