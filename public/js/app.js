@@ -629,6 +629,26 @@ async function viewSong(id, libId) {
     return wrapped > Math.max(1, count * 0.08);
   };
 
+  const wrappedLines = (f) => {
+    let wrapped = 0;
+    for (const el of songEl.children) {
+      if (el.classList.contains('blank')) continue;
+      const single = el.classList.contains('nochords') || el.classList.contains('chordonly') ? 1.3 * f : 2.45 * f;
+      if (el.offsetHeight > single * 1.45) wrapped++;
+    }
+    return wrapped;
+  };
+
+  const chordsOverflow = () => {
+    const limit = document.documentElement.clientWidth - 2;
+    const range = document.createRange();
+    for (const c of songEl.querySelectorAll('.c[data-ci]')) {
+      range.selectNodeContents(c);
+      if (range.getBoundingClientRect().right > limit) return true;
+    }
+    return false;
+  };
+
   /** Sceglie dimensione del testo e numero di colonne per vedere più accordi possibile. */
   const layout = () => {
     const maxF = fontSize();
@@ -644,10 +664,16 @@ async function viewSong(id, libId) {
         if (songEl.scrollHeight <= avail && (n === 1 || !wrapsTooMuch(f))) { current = { f, n, fits: true }; return; }
       }
     }
-    // non sta in una schermata: una colonna (o quelle scelte) e si scorre
+    // non sta in una schermata: una colonna (o quelle scelte) e si scorre.
+    // Su schermi stretti (iPhone) si rimpicciolisce il testo finché le righe non vanno a capo.
     const n = colsSetting() === 'auto' ? 1 : Number(colsSetting());
-    applyLayout(maxF, n);
-    current = { f: maxF, n, fits: false };
+    let f = maxF;
+    applyLayout(f, n);
+    if (fitOn()) {
+      const low = Math.min(maxF, Math.max(12, Math.min(minFont(), 14)));
+      while (f > low && wrappedLines(f) > 0) applyLayout(--f, n);
+    }
+    current = { f, n, fits: false };
   };
 
   const draw = () => {
@@ -655,7 +681,17 @@ async function viewSong(id, libId) {
     songEl.className = 'song' + (editing ? ' editing' : '');
     songEl.innerHTML = renderSongHtml(lines, { ...o, editing }) || '<p class="hint">Brano vuoto: usa ⋯ → Modifica testo.</p>';
     layout();
-    if (!editing) fixChordOverlaps(songEl);
+    if (!editing) {
+      fixChordOverlaps(songEl);
+      // schermi stretti: se un accordo esce dallo schermo, testo un po' più piccolo
+      if (fitOn()) {
+        const low = Math.min(fontSize(), 12);
+        while (current.f > low && chordsOverflow()) {
+          applyLayout(--current.f, current.n);
+          fixChordOverlaps(songEl);
+        }
+      }
+    }
     const kn = o.key ? keyName(o.key, o.shift, o.notation, o.accidentals) : '—';
     $('#t-val').innerHTML = `${esc(kn)}<small>${o.shift ? (o.shift > 0 ? '+' : '') + o.shift : 'originale'}</small>`;
     $('#b-fit').classList.toggle('on', fitOn());
@@ -703,6 +739,9 @@ async function viewSong(id, libId) {
       ${seg('notation', [['auto', 'Originale'], ['anglo', 'C D E'], ['ita', 'Do Re Mi']], song.notation || localStorage.getItem('defaultNotation') || 'auto')}
       <div class="hint">Alterazioni</div>
       ${seg('accidentals', [['auto', 'Automatiche'], ['sharp', '♯ diesis'], ['flat', '♭ bemolle']], song.accidentals || 'auto')}
+      <div class="hint">Dimensione del testo</div>
+      <div class="chips"><button class="chip" data-a="f-down">A− più piccolo</button><button class="chip" data-a="f-up">A＋ più grande</button>
+        <button class="chip ${fitOn() ? 'sel' : ''}" data-a="fit">⤢ Adatta allo schermo</button></div>
       <div class="hint">Colonne</div>
       ${seg('columns', [['auto', 'Automatiche'], [1, '1'], [2, '2'], [3, '3']], colsSetting())}
       <p class="hint" style="margin-top:4px">“Automatiche”: se il brano è corto lo dispongo su più colonne così sta tutto in una schermata; se è lungo resta su una colonna e si scorre.</p>
@@ -728,6 +767,8 @@ async function viewSong(id, libId) {
           const a = e.target.closest('[data-a]');
           if (!a) return;
           if (a.dataset.a === 'close') return close();
+          if (a.dataset.a === 'f-up' || a.dataset.a === 'f-down') return $('#' + a.dataset.a).click();
+          if (a.dataset.a === 'fit') { await persist({ fit: !fitOn() }); draw(); a.classList.toggle('sel', fitOn()); return; }
           close();
           if (a.dataset.a === 'text') go('#/edit/' + song.id);
           if (a.dataset.a === 'lib') addToLibraryDialog(song.id);
