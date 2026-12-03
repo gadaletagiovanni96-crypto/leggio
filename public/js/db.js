@@ -96,3 +96,15 @@ export async function requestPersistence() {
     if (navigator.storage && navigator.storage.persist) await navigator.storage.persist();
   } catch { /* ignora */ }
 }
+
+/** Svuota un archivio (usato all'uscita dall'account, se richiesto). */
+export async function clear(store) {
+  await tx(store, 'readwrite', (s) => s.clear());
+  notifyChange();
+}
+
+/** Segna tutti gli elementi come da inviare (es. dopo l'accesso a un account). */
+export async function markAllDirty(store) {
+  const items = await allRaw(store);
+  for (const it of items) await putRaw(store, { ...it, dirty: 1 });
+}

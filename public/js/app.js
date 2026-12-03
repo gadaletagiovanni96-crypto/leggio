@@ -4,7 +4,7 @@ import { parseChord, formatChord, detectKey, keyMajorOf, keyName, diatonicChords
 import { renderSongHtml, fixChordOverlaps } from './render.js';
 import { importFiles, textToLines, warmUpOcr } from './importer.js';
 import { loadBitmap, drawTransformed, suggestCrop } from './imaging.js';
-import { startAutoSync, syncNow, onSyncState, getSyncState } from './sync.js';
+import { startAutoSync, syncNow, onSyncState, getSyncState, getUser, serverStatus, authenticate, logout, changePassword } from './sync.js';
 
 const app = document.getElementById('app');
 const modalRoot = document.getElementById('modal-root');
@@ -124,6 +124,7 @@ async function viewHome(tab) {
     <header class="topbar">
       <h1>🎸 Leggio</h1>
       <span id="sync-ind" class="hint"></span>
+      <button class="btn" id="b-account">${accountLabel()}</button>
       <button class="btn primary" id="b-import">＋ Nuovo brano</button>
       <button class="btn icon" id="b-settings" aria-label="Impostazioni">⚙︎</button>
     </header>
@@ -140,6 +141,7 @@ async function viewHome(tab) {
 
   $('#b-import').onclick = () => go('#/import');
   $('#b-settings').onclick = openSettings;
+  $('#b-account').onclick = openAccount;
   const hide = $('#hide-install');
   if (hide) hide.onclick = () => { localStorage.setItem('hideInstall', '1'); $('#install-banner').remove(); };
   $$('[data-tab]').forEach((b) => (b.onclick = () => go(b.dataset.tab === 'songs' ? '#/' : '#/libraries')));
@@ -198,12 +200,192 @@ async function viewHome(tab) {
 function renderSyncIndicator(st) {
   const el = $('#sync-ind');
   if (!el) return;
-  if (st.enabled === false || st.enabled === null) {
+  if (!getUser()) {
     el.innerHTML = navigator.onLine ? '' : '<span class="status-dot"></span>Offline';
     return;
   }
   const cls = st.ok === true ? 'ok' : st.ok === false ? 'err' : '';
-  el.innerHTML = `<span class="status-dot ${cls}"></span>${!navigator.onLine ? 'Offline' : st.ok === false ? 'Sync: errore' : 'Sincronizzato'}`;
+  const label = !navigator.onLine ? 'Offline' : st.ok === false ? 'Sync: errore' : st.ok ? 'Sincronizzato' : '';
+  el.innerHTML = label ? `<span class="status-dot ${cls}"></span>${label}` : '';
+  el.title = st.message || '';
+}
+
+// ------------------------------------------------------------------ account
+function accountLabel() {
+  const u = getUser();
+  return u ? `👤 ${esc(u.name || u.email.split('@')[0])}` : '👤 Accedi';
+}
+
+async function openAccount() {
+  const u = getUser();
+  if (u) return accountPanel(u);
+  const st = (navigator.onLine && (await serverStatus())) || null;
+  if (st && !st.accounts) {
+    modal(`<h2>Account</h2><p>Gli account non sono attivi su questo server (manca il database).</p>
+      <p class="hint">L'app funziona comunque: i brani restano salvati su questo dispositivo.</p>
+      <div class="actions"><span class="spacer"></span><button class="btn primary" data-a="ok">Ok</button></div>`, {
+      onMount(m, close) { m.addEventListener('click', (e) => { if (e.target.closest('[data-a]')) close(); }); },
+    });
+    return;
+  }
+  authDialog('login');
+}
+
+function authDialog(mode) {
+  const reg = mode === 'register';
+  modal(`<h2>${reg ? 'Crea un account' : 'Accedi'}</h2>
+    <p class="hint">${reg
+      ? 'Con un account ritrovi brani e librerie su tutti i tuoi dispositivi. I brani già presenti su questo iPad verranno aggiunti al nuovo account.'
+      : 'Accedi per sincronizzare brani e librerie tra i tuoi dispositivi. Serve la rete solo per accedere: dopo, l\'app funziona anche offline.'}</p>
+    <form id="auth-form" autocomplete="on">
+      ${reg ? '<label class="field"><span>Nome (facoltativo)</span><input name="name" autocomplete="name"></label>' : ''}
+      <label class="field"><span>Email</span><input name="email" type="email" required autocomplete="email" autocapitalize="off" inputmode="email"></label>
+      <label class="field"><span>Password${reg ? ' (almeno 8 caratteri)' : ''}</span><input name="password" type="password" required minlength="${reg ? 8 : 1}" autocomplete="${reg ? 'new-password' : 'current-password'}"></label>
+      ${reg ? '<label class="field"><span>Ripeti la password</span><input name="password2" type="password" required autocomplete="new-password"></label>' : ''}
+      <p class="hint" id="auth-err" style="color:var(--danger);min-height:1.2em"></p>
+      <div class="actions">
+        <button type="button" class="btn ghost" data-a="switch">${reg ? 'Ho già un account' : 'Crea un account'}</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn" data-a="no">Annulla</button>
+        <button type="submit" class="btn primary">${reg ? 'Crea account' : 'Accedi'}</button>
+      </div>
+    </form>`, {
+    onMount(m, close) {
+      const form = $('#auth-form', m);
+      const err = $('#auth-err', m);
+      setTimeout(() => form.querySelector('input').focus(), 60);
+      m.addEventListener('click', (e) => {
+        const a = e.target.closest('[data-a]');
+        if (!a) return;
+        close();
+        if (a.dataset.a === 'switch') authDialog(reg ? 'login' : 'register');
+      });
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = Object.fromEntries(new FormData(form));
+        if (reg && f.password !== f.password2) { err.textContent = 'Le due password non coincidono.'; return; }
+        if (!navigator.onLine) { err.textContent = 'Serve la connessione a internet per accedere.'; return; }
+        const btn = form.querySelector('[type=submit]');
+        btn.disabled = true;
+        err.textContent = '';
+        try {
+          const res = await authenticate(reg ? 'register' : 'login', f);
+          close();
+          if (res.conflict) await resolveDeviceConflict(res);
+          toast(reg ? 'Account creato: i brani verranno sincronizzati' : 'Accesso effettuato');
+          route();
+        } catch (ex) {
+          err.textContent = ex.message;
+          btn.disabled = false;
+        }
+      });
+    },
+  });
+}
+
+/** Su questo iPad ci sono brani di un altro account: tenerli o cancellarli? */
+function resolveDeviceConflict(res) {
+  return new Promise((resolve) => {
+    modal(`<h2>Brani di un altro account</h2>
+      <p>Su questo dispositivo ci sono brani salvati con un altro account. Cosa vuoi fare?</p>
+      <div class="menu-list">
+        <button class="btn" data-a="keep">➕ Aggiungili a ${esc(res.user.email)}</button>
+        <button class="btn danger" data-a="drop">🗑 Toglili da questo dispositivo (restano nell'altro account)</button>
+      </div>`, {
+      dismissable: false,
+      onMount(m, close) {
+        m.addEventListener('click', async (e) => {
+          const a = e.target.closest('[data-a]');
+          if (!a) return;
+          close();
+          await res.finish(a.dataset.a === 'keep');
+          resolve();
+        });
+      },
+    });
+  });
+}
+
+function accountPanel(u) {
+  const st = getSyncState();
+  modal(`<h2>👤 ${esc(u.name || 'Il tuo account')}</h2>
+    <p style="margin-top:0">${esc(u.email)}</p>
+    <p class="hint"><span class="status-dot ${st.ok === true ? 'ok' : st.ok === false ? 'err' : ''}"></span><span id="a-msg">${esc(st.message || (navigator.onLine ? '' : 'Offline: le modifiche verranno sincronizzate appena torna la rete'))}</span></p>
+    <div class="menu-list">
+      <button class="btn" data-a="sync">⟳ Sincronizza ora</button>
+      <button class="btn" data-a="pwd">🔑 Cambia password</button>
+      <button class="btn" data-a="out">↩︎ Esci dall'account</button>
+    </div>
+    <div class="actions"><span class="spacer"></span><button class="btn primary" data-a="close">Chiudi</button></div>`, {
+    onMount(m, close) {
+      m.addEventListener('click', async (e) => {
+        const a = e.target.closest('[data-a]');
+        if (!a) return;
+        if (a.dataset.a === 'close') return close();
+        if (a.dataset.a === 'sync') {
+          $('#a-msg', m).textContent = 'Sincronizzo…';
+          await syncNow();
+          $('#a-msg', m).textContent = getSyncState().message;
+          return;
+        }
+        close();
+        if (a.dataset.a === 'pwd') changePasswordDialog();
+        if (a.dataset.a === 'out') logoutDialog();
+      });
+    },
+  });
+}
+
+function changePasswordDialog() {
+  modal(`<h2>Cambia password</h2>
+    <form id="pwd-form">
+      <label class="field"><span>Password attuale</span><input name="old" type="password" required autocomplete="current-password"></label>
+      <label class="field"><span>Nuova password (almeno 8 caratteri)</span><input name="new" type="password" required minlength="8" autocomplete="new-password"></label>
+      <p class="hint">Gli altri dispositivi dovranno accedere di nuovo (i brani su di essi non vengono persi).</p>
+      <p class="hint" id="pwd-err" style="color:var(--danger)"></p>
+      <div class="actions"><span class="spacer"></span><button type="button" class="btn" data-a="no">Annulla</button><button class="btn primary" type="submit">Salva</button></div>
+    </form>`, {
+    onMount(m, close) {
+      $('[data-a=no]', m).onclick = close;
+      $('#pwd-form', m).addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const f = Object.fromEntries(new FormData(e.target));
+        try {
+          await changePassword(f.old, f.new);
+          close();
+          toast('Password cambiata');
+        } catch (ex) { $('#pwd-err', m).textContent = ex.message; }
+      });
+    },
+  });
+}
+
+function logoutDialog() {
+  modal(`<h2>Esci dall'account</h2>
+    <p>I brani e le librerie restano salvati nel tuo account. Vuoi tenerli anche su questo dispositivo?</p>
+    <div class="menu-list">
+      <button class="btn" data-a="keep">Esci e tieni i brani su questo iPad</button>
+      <button class="btn danger" data-a="drop">Esci e togli i brani da questo iPad</button>
+    </div>
+    <div class="actions"><span class="spacer"></span><button class="btn" data-a="no">Annulla</button></div>`, {
+    onMount(m, close) {
+      m.addEventListener('click', async (e) => {
+        const a = e.target.closest('[data-a]');
+        if (!a) return;
+        close();
+        if (a.dataset.a === 'no') return;
+        if (a.dataset.a === 'drop' && !navigator.onLine) {
+          toast('Sei offline: le ultime modifiche potrebbero non essere ancora salvate nell\'account. Riprova con la rete.', 4000);
+          return;
+        }
+        try {
+          await logout(a.dataset.a === 'keep');
+          toast('Sei uscito dall\'account');
+        } catch (ex) { toast(ex.message, 4000); return; }
+        route();
+      });
+    },
+  });
 }
 
 async function songMenu(song, after) {
@@ -993,7 +1175,6 @@ async function viewImport() {
 
 // ------------------------------------------------------------------ impostazioni
 function openSettings() {
-  const st = getSyncState();
   const theme = localStorage.getItem('theme') || 'auto';
   const nota = localStorage.getItem('defaultNotation') || 'auto';
   modal(`<h2>Impostazioni</h2>
@@ -1008,11 +1189,9 @@ function openSettings() {
     <h2 style="margin-top:18px">Uso offline</h2>
     <p class="hint" id="s-off">${localStorage.getItem('ocrReady') ? '✅ App e riconoscimento foto/PDF scaricati: tutto funziona anche senza rete.' : '⏳ Il riconoscimento delle foto non è ancora stato scaricato per l\'uso offline.'}</p>
     <button class="btn" id="s-prep">⬇︎ Prepara per l'uso offline</button>
-    <h2 style="margin-top:18px">Sincronizzazione tra dispositivi</h2>
-    <p class="hint">${st.enabled ? 'Il server è configurato. I brani si sincronizzano automaticamente quando c\'è rete; senza rete tutto resta sull\'iPad.' : 'Non attiva: i brani sono salvati solo su questo dispositivo.'}<br><span id="s-msg">${esc(st.message || '')}</span></p>
-    ${st.enabled ? `<label class="field"><span>Codice di sincronizzazione${st.auth ? ' (richiesto dal server)' : ''}</span>
-      <input id="s-token" value="${esc(localStorage.getItem('syncToken') || '')}" autocomplete="off" autocapitalize="off"></label>
-      <button class="btn" id="s-sync">⟳ Sincronizza ora</button>` : ''}
+    <h2 style="margin-top:18px">Account e sincronizzazione</h2>
+    <p class="hint">${getUser() ? `Accesso effettuato come <b>${esc(getUser().email)}</b>. Le modifiche si sincronizzano da sole quando c'è rete.` : 'Senza account i brani restano solo su questo dispositivo. Con un account li ritrovi su tutti i tuoi dispositivi.'}</p>
+    <button class="btn" id="s-account">${accountLabel()}</button>
     <h2 style="margin-top:18px">Backup</h2>
     <div class="row"><button class="btn" id="s-exp">⬇︎ Esporta tutto (file)</button>
     <label class="btn">⬆︎ Importa backup<input type="file" accept=".json,application/json" class="visually-hidden" id="s-imp"></label></div>
@@ -1025,13 +1204,7 @@ function openSettings() {
         try { await prepareOffline(true); $('#s-off', m).textContent = '✅ Pronto: tutto funziona anche senza rete.'; }
         catch { $('#s-off', m).textContent = '⚠️ Serve la connessione per scaricare i file. Riprova quando sei online.'; }
       };
-      if ($('#s-token', m)) $('#s-token', m).onchange = (e) => { localStorage.setItem('syncToken', e.target.value.trim()); };
-      if ($('#s-sync', m)) $('#s-sync', m).onclick = async () => {
-        localStorage.setItem('syncToken', $('#s-token', m).value.trim());
-        $('#s-msg', m).textContent = 'Sincronizzo…';
-        await syncNow();
-        $('#s-msg', m).textContent = getSyncState().message;
-      };
+      $('#s-account', m).onclick = () => { close(); openAccount(); };
       $('#s-exp', m).onclick = async () => {
         const data = { app: 'leggio', version: 1, exportedAt: new Date().toISOString(), songs: await db.all('songs'), libraries: await db.all('libraries') };
         const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
