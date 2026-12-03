@@ -1,5 +1,5 @@
 import * as db from './db.js';
-import { parseChordPro, serializeChordPro, toChordsOverLyrics, transposeLines, guessTitle } from './song.js';
+import { parseChordPro, serializeChordPro, toChordsOverLyrics, transposeLines, guessTitle, extractMeta } from './song.js';
 import { parseChord, formatChord, detectKey, keyMajorOf, keyName, diatonicChords, transposeChordString } from './chords.js';
 import { renderSongHtml, fixChordOverlaps } from './render.js';
 import { importFiles, textToLines, warmUpOcr } from './importer.js';
@@ -1059,16 +1059,12 @@ async function viewImport() {
       if (!lines.some((l) => l.text.trim() || l.chords.length)) throw new Error('Non ho trovato testo. Prova con una foto più vicina e ben illuminata.');
       const sources = list.filter((x) => x.file.type.startsWith('image/')).map((x) => URL.createObjectURL(x.file));
       const first = (list[0].file.name || '').replace(/\.[^.]+$/, '');
-      const guessed = guessTitle(lines);
-      if (guessed) {
-        // il titolo va nel campo apposito, non nel testo del brano
-        const i = lines.findIndex((l) => l.text.trim() === guessed && !l.chords.length);
-        if (i >= 0) lines.splice(i, 1);
-        while (lines.length && !lines[0].text.trim() && !lines[0].chords.length) lines.shift();
-      }
+      // titolo e autore vanno nei campi appositi, non nel testo del brano
+      const meta = extractMeta(lines);
       draft = {
-        text: toChordsOverLyrics(lines),
-        title: guessed || (/^(IMG|image|photo|foto|scan)[-_ ]?\d*/i.test(first) ? '' : first),
+        text: toChordsOverLyrics(meta.lines),
+        title: meta.title || (/^(IMG|image|photo|foto|scan)[-_ ]?\d*/i.test(first) ? '' : first),
+        artist: meta.artist,
         sources,
       };
       go('#/new');

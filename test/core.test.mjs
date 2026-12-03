@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseChord, transposeChordString, classifyTokens, fixChordToken, detectKey, keyMajorOf, diatonicChords } from '../public/js/chords.js';
-import { parseChordPro, serializeChordPro, fromChordsOverLyrics, toChordsOverLyrics, fromLayoutWords } from '../public/js/song.js';
+import { parseChordPro, serializeChordPro, fromChordsOverLyrics, toChordsOverLyrics, fromLayoutWords, extractMeta } from '../public/js/song.js';
 
 const tr = (c, shift, extra = {}) => {
   const key = detectKey([c]);
@@ -148,4 +148,19 @@ test('deduzione della tonalità', () => {
   assert.equal(k(['Mim', 'Do', 'Sol', 'Re', 'Mim']), '4m');
   assert.equal(k(['D', 'A', 'Bm', 'G']), '2');
   assert.equal(k(['Fa', 'Sib', 'Do7', 'Fa']), '5');
+});
+
+test('PDF in maiuscoletto: accordi spezzati, parentesi, titolo e autore', () => {
+  const lines = fromChordsOverLyrics('LA- 7/SOL   RE 4/7\nSento il vento che');
+  assert.deepEqual(lines[0].chords.map((c) => c.chord), ['La-7/Sol', 'Re4/7']);
+  assert.equal(parseChord('DO)'), null);
+  const m = extractMeta([
+    { text: '“A BRACCIA APERTE”', chords: [] },
+    { text: '(Testo e musica: Emanuele Fossi)', chords: [] },
+    { text: '', chords: [] },
+    { text: 'Sento il vento', chords: [{ pos: 0, chord: 'Sol' }] },
+  ]);
+  assert.equal(m.title, 'A braccia aperte');
+  assert.equal(m.artist, 'Emanuele Fossi');
+  assert.equal(m.lines.length, 1);
 });

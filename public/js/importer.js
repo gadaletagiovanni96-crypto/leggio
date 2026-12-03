@@ -53,7 +53,38 @@ async function pdfPageWords(page) {
       });
     }
   }
-  return words;
+  return joinFragments(words);
+}
+
+/**
+ * Molti PDF (es. Word con maiuscoletto, pedici, grassetti) spezzano una parola in più pezzi:
+ * "S" + "OL", "B" + "RACCIA", "7" + "/SOL". Si riuniscono i pezzi attaccati sulla stessa riga.
+ */
+function joinFragments(words) {
+  const sorted = [...words].sort((a, b) => a.x0 - b.x0);
+  const out = [];
+  for (const w of sorted) {
+    const h = w.y1 - w.y0;
+    let best = null;
+    for (const r of out) {
+      const minH = Math.min(h, r.y1 - r.y0);
+      const overlap = Math.min(w.y1, r.y1) - Math.max(w.y0, r.y0);
+      const gap = w.x0 - r.x1;
+      if (overlap >= minH * 0.3 && gap > -minH * 0.3 && gap < Math.max(h, r.y1 - r.y0) * 0.1) {
+        if (!best || Math.abs(gap) < Math.abs(best.gap)) best = { r, gap };
+      }
+    }
+    if (best) {
+      const r = best.r;
+      r.text += w.text;
+      r.x1 = Math.max(r.x1, w.x1);
+      // la riga è quella del pezzo più grande (i pedici non spostano la parola)
+      if (h > r.y1 - r.y0) { r.y0 = w.y0; r.y1 = w.y1; }
+    } else {
+      out.push({ ...w });
+    }
+  }
+  return out;
 }
 const c0 = (v) => v || 0;
 

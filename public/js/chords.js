@@ -13,7 +13,7 @@ const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
 
 const ROOT = '(Do|DO|Re|RE|Mi|MI|Fa|FA|Sol|SOL|La|LA|Si|SI|[A-G])';
 const ACC = '([#b♯♭]?)';
-const SUFFIX = '((?:maj|Maj|MAJ|min|dim|aug|sus|add|no|mi|m|M|°|º|ø|Ø|Δ|∆|\\+|-|\\d|\\(|\\)|,|[#b♯♭](?=\\d))*)';
+const SUFFIX = '((?:maj|Maj|MAJ|min|dim|aug|sus|add|no|mi|m|M|°|º|ø|Ø|Δ|∆|\\+|-|\\d|\\(|\\)|,|\\/(?=\\d)|[#b♯♭](?=\\d))*)';
 const CHORD_RE = new RegExp(`^${ROOT}${ACC}${SUFFIX}(?:/${ROOT}${ACC})?$`);
 
 function noteValue(name, acc) {
@@ -30,12 +30,14 @@ export function parseChord(str) {
   const s = str.trim();
   const m = CHORD_RE.exec(s);
   if (!m) return null;
+  // parentesi spaiate ("DO)" in "(SOL DO)") => non è un accordo così com'è
+  if ((s.match(/\(/g) || []).length !== (s.match(/\)/g) || []).length) return null;
   const [, root, acc, suffix, bass, bassAcc] = m;
   // Evita falsi positivi tipo "Mia", "Sole": il suffisso non può contenere lettere estranee (già garantito dalla regex)
   return {
     root: noteValue(root, acc),
     ita: root.length > 1,
-    upper: root.length > 1 && root === root.toUpperCase(),
+    upper: false, // "SOL" (maiuscoletto nei PDF) viene mostrato come "Sol"
     flat: acc === 'b' || acc === '♭',
     sharp: acc === '#' || acc === '♯',
     suffix,
@@ -184,15 +186,28 @@ export function diatonicChords(key, shift, notation, accidentals) {
 /** Estensioni scritte staccate dall'accordo, es. "E7 (#9)" o "C (add9)" */
 export const EXTENSION_RE = /^\((?:[#b+\-]?\d+|add\d+|sus\d?|no\d|maj7?|[#b]\d+[,/][#b]?\d+)\)$/;
 
-/** Unisce le estensioni staccate al token precedente: ["E7","(#9)"] -> ["E7(#9)"] */
+/**
+ * Riattacca all'accordo le parti scritte staccate o a pedice:
+ * ["E7","(#9)"] -> ["E7(#9)"], ["LA-","7/SOL"] -> ["LA-7/SOL"], ["RE","4/7"], ["DO","7+"], ["SOL","/SI"].
+ */
 export function mergeExtensions(tokens, getText, join) {
   const out = [];
   for (const t of tokens) {
     const prev = out[out.length - 1];
-    if (prev && EXTENSION_RE.test(getText(t)) && fixChordToken(getText(prev))) out[out.length - 1] = join(prev, t);
-    else out.push(t);
+    const tt = getText(t);
+    if (prev && (EXTENSION_RE.test(tt) || /^[\d+/]/.test(tt)) && fixChordToken(getText(prev))) {
+      const joined = getText(prev) + tt;
+      if (fixChordToken(joined) || EXTENSION_RE.test(tt)) { out[out.length - 1] = join(prev, t); continue; }
+    }
+    out.push(t);
   }
   return out;
+}
+
+/** Applica mergeExtensions solo se la riga, così unita, è una riga di accordi (mai sul testo). */
+export function mergeChordRow(tokens, getText, join) {
+  const merged = mergeExtensions(tokens, getText, join);
+  return merged.length !== tokens.length && classifyTokens(merged.map(getText)) ? merged : tokens;
 }
 
 /** Token di una riga di accordi che non sono accordi ma vanno ignorati (barre, ripetizioni...). */
@@ -250,5 +265,9 @@ export function classifyTokens(tokens) {
 
 /** Estrae l'accordo da un token di una riga di accordi (correzioni OCR comprese). */
 export function chordFromToken(t) {
-  return fixChordToken(t) || fixChordToken(t, true);
+  const c = fixChordToken(t) || fixChordToken(t, true);
+  if (!c) return null;
+  // forma normalizzata: "SOL" -> "Sol", "♯" -> "#"
+  const p = parseChord(c);
+  return p ? formatChord(p, { shift: 0 }) : c;
 }

@@ -1,7 +1,7 @@
 // Modello del brano: una lista di righe { text, chords: [{ pos, chord }] }.
 // Il contenuto viene salvato in formato ChordPro (accordi tra parentesi quadre dentro il testo).
 
-import { classifyTokens, fixChordToken, chordFromToken, transposeChordString, mergeExtensions } from './chords.js';
+import { classifyTokens, fixChordToken, chordFromToken, transposeChordString, mergeChordRow } from './chords.js';
 
 const DIRECTIVE_RE = /^\{\s*([a-zA-Z_]+)\s*(?::\s*(.*?))?\s*\}$/;
 
@@ -79,7 +79,7 @@ function tokenize(line) {
   const re = /\S+/g;
   let m;
   while ((m = re.exec(line))) out.push({ text: m[0], col: m.index });
-  return mergeExtensions(out, (t) => t.text, (a, b) => ({ text: a.text + b.text, col: a.col }));
+  return mergeChordRow(out, (t) => t.text, (a, b) => ({ text: a.text + b.text, col: a.col }));
 }
 
 function chordLineTokens(line) {
@@ -285,7 +285,7 @@ function layoutColumn(words, charW, medH) {
   const rows = groupRows(words, medH);
   for (const r of rows) {
     r.words.sort((a, b) => a.x0 - b.x0);
-    r.words = mergeExtensions(r.words, (w) => w.text, (a, b) => ({ ...a, text: a.text + b.text, x1: b.x1 }));
+    r.words = mergeChordRow(r.words, (w) => w.text, (a, b) => ({ ...a, text: a.text + b.text, x1: b.x1 }));
     r.isChord = classifyTokens(r.words.map((w) => w.text));
   }
 
@@ -370,6 +370,37 @@ function textFromRow(row, charW) {
     return last.start + last.w.text.length + Math.max(1, Math.round((x - last.w.x1) / charW));
   };
   return { line: { text, chords: [] }, xToPos };
+}
+
+/**
+ * Estrae titolo e autore dalle prime righe del testo importato e li toglie dal brano.
+ * Riconosce righe tipo "(Testo e musica: Mario Rossi)" o "di Mario Rossi".
+ */
+export function extractMeta(lines) {
+  lines = [...lines];
+  const meta = { title: '', artist: '' };
+  const AUTHOR_RE = /^\(?\s*(?:testo\s+e\s+musica|parole\s+e\s+musica|musica\s+e\s+testo|testo|musica|autore|autori|di|by|words\s+and\s+music)\s*(?:[:\-–]|di)?\s*(.+?)\s*\)?\s*$/i;
+  const head = () => lines.findIndex((l) => l.text.trim() || l.chords.length);
+  for (let k = 0; k < 3; k++) {
+    const i = head();
+    if (i < 0 || i > 2) break;
+    const l = lines[i];
+    if (l.chords.length) break;
+    const t = l.text.trim();
+    const am = AUTHOR_RE.exec(t);
+    if (am && !meta.artist && (t.startsWith('(') || /:/.test(t))) {
+      meta.artist = am[1].replace(/[)"”]+$/, '').trim().slice(0, 80);
+    } else if (!meta.title && t.length <= 80 && !/[.!?,;]$/.test(t) && !isSectionLabel(t)) {
+      meta.title = t.replace(/^["“”«»'‘’\s]+|["“”«»'‘’\s]+$/g, '');
+      // "A BRACCIA APERTE" -> "A braccia aperte"
+      if (/[A-ZÀ-Ý]{3}/.test(meta.title) && meta.title === meta.title.toUpperCase()) {
+        meta.title = meta.title.charAt(0) + meta.title.slice(1).toLowerCase();
+      }
+    } else break;
+    lines.splice(0, i + 1);
+  }
+  while (lines.length && !lines[0].text.trim() && !lines[0].chords.length) lines.shift();
+  return { ...meta, lines };
 }
 
 /** Indovina titolo/artista dalle prime righe di testo importato. */
