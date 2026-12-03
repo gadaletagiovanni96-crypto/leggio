@@ -265,6 +265,28 @@ export function classifyTokens(tokens) {
   return chords >= 2 && unknownLong === 0 && chords / (chords + unknown) >= 0.7;
 }
 
+/**
+ * Riga di accordi con un'indicazione in mezzo, es. "Re9 La9 Mi (Bridge:Si La Mi Re La Si)".
+ * Restituisce { head, label, tail }: accordi prima, etichetta ("Bridge"), accordi dopo.
+ */
+const LABEL_TOKEN_RE = /^[([]?([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ0-9.'’]{1,20}):(.*)$/;
+export function splitAnnotatedRow(tokens, getText, withText) {
+  const clean = (s) => s.replace(/^[([]+/, '').replace(/[)\]]+$/, '');
+  for (let k = 0; k < tokens.length; k++) {
+    const t = getText(tokens[k]);
+    const m = LABEL_TOKEN_RE.exec(t);
+    if (!m || fixChordToken(t)) continue;
+    const head = tokens.slice(0, k);
+    let tail = tokens.slice(k + 1);
+    if (m[2]) tail = [withText(tokens[k], m[2], t.length - m[2].length), ...tail];
+    tail = tail.map((x) => withText(x, clean(getText(x)), 0)).filter((x) => getText(x));
+    if (!tail.length || !classifyTokens(tail.map(getText))) return null;
+    if (head.length && !classifyTokens(head.map(getText))) return null;
+    return { head, label: m[1], tail };
+  }
+  return null;
+}
+
 /** Estrae l'accordo da un token di una riga di accordi (correzioni OCR comprese). */
 export function chordFromToken(t) {
   const c = fixChordToken(t) || fixChordToken(t, true);

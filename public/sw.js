@@ -1,5 +1,5 @@
 // Service worker: rende l'app utilizzabile completamente offline.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const SHELL_CACHE = 'leggio-shell-' + VERSION;
 const VENDOR_CACHE = 'leggio-vendor-v1'; // librerie pesanti (OCR, PDF): restano tra un aggiornamento e l'altro
 

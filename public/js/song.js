@@ -1,7 +1,7 @@
 // Modello del brano: una lista di righe { text, chords: [{ pos, chord }] }.
 // Il contenuto viene salvato in formato ChordPro (accordi tra parentesi quadre dentro il testo).
 
-import { classifyTokens, fixChordToken, chordFromToken, transposeChordString, mergeChordRow } from './chords.js';
+import { classifyTokens, fixChordToken, chordFromToken, transposeChordString, mergeChordRow, splitAnnotatedRow } from './chords.js';
 
 const DIRECTIVE_RE = /^\{\s*([a-zA-Z_]+)\s*(?::\s*(.*?))?\s*\}$/;
 
@@ -92,14 +92,23 @@ function chordLineTokens(line) {
     label = toks[0];
     rest = toks.slice(1);
   }
-  if (!classifyTokens(rest.map((t) => t.text))) return null;
-  const chords = [];
-  for (const t of rest) {
-    const c = chordFromToken(t.text);
-    if (c) chords.push({ pos: t.col, chord: c });
+  const toChords = (ts) => ts.map((t) => ({ pos: t.col, chord: chordFromToken(t.text) })).filter((c) => c.chord);
+  if (!classifyTokens(rest.map((t) => t.text))) {
+    // "Re9 La9 Mi (Bridge:Si La Mi)" -> accordi + etichetta + accordi
+    if (label) return null;
+    const sp = splitAnnotatedRow(toks, (t) => t.text, (t, text, off) => ({ text, col: t.col + off }));
+    if (!sp) return null;
+    const extra = { label: { text: sp.label + ':', col: 0 }, chords: toChords(sp.tail) };
+    if (!sp.head.length) return extra;
+    return { label: null, chords: toChords(sp.head), extra };
   }
-  return { label, chords };
+  return { label, chords: toChords(rest) };
 }
+
+const chordOnly = (chords) => {
+  const base = Math.min(...chords.map((c) => c.pos));
+  return { text: '', chords: chords.map((c) => ({ ...c, pos: c.pos - base })) };
+};
 
 /** Testo "accordi sopra parole" (font a spaziatura fissa) -> righe */
 export function fromChordsOverLyrics(text) {
@@ -116,19 +125,20 @@ export function fromChordsOverLyrics(text) {
     if (cl.label) {
       // "Intro: C G" -> etichetta + riga di soli accordi
       lines.push({ text: cl.label.text, chords: [] });
-      const base = chords[0].pos;
-      lines.push({ text: '', chords: chords.map((c) => ({ ...c, pos: c.pos - base })) });
+      lines.push(chordOnly(chords));
       continue;
     }
+    const addExtra = () => { if (cl.extra) lines.push({ text: cl.extra.label.text, chords: [] }, chordOnly(cl.extra.chords)); };
     const next = src[i + 1] != null ? src[i + 1].replace(/\s+$/, '') : null;
     if (next != null && next.trim() && !chordLineTokens(next)) {
       // Riga di accordi + riga di testo: unisci
       lines.push({ text: next, chords });
       i++;
+      addExtra();
     } else {
       // Riga di soli accordi (intro, strumentale...)
-      const base = Math.min(...chords.map((c) => c.pos));
-      lines.push({ text: '', chords: chords.map((c) => ({ ...c, pos: c.pos - base })) });
+      lines.push(chordOnly(chords));
+      addExtra();
     }
   }
   return trimLines(lines);
@@ -287,7 +297,28 @@ function layoutColumn(words, charW, medH) {
     r.words.sort((a, b) => a.x0 - b.x0);
     r.words = mergeChordRow(r.words, (w) => w.text, (a, b) => ({ ...a, text: a.text + b.text, x1: b.x1 }));
     r.isChord = classifyTokens(r.words.map((w) => w.text));
+    if (!r.isChord) {
+      // "Re9 La9 Mi (Bridge:Si La Mi)": accordi + indicazione con altri accordi
+      const sp = splitAnnotatedRow(r.words, (w) => w.text, (w, text, off) => ({ ...w, text, x0: w.x0 + off * charW }));
+      if (sp) {
+        r.isChord = true;
+        if (sp.head.length) { r.words = sp.head; r.extra = sp; } else { r.words = sp.tail; r.labelBefore = sp.label; }
+      }
+    }
   }
+  const chordOnlyRow = (ws) => {
+    const cw = ws.map((w) => ({ w, chord: chordFromToken(w.text) })).filter((x) => x.chord);
+    const base = Math.min(...cw.map((x) => x.w.x0));
+    let prevEnd = -1;
+    return {
+      text: '',
+      chords: cw.map(({ w, chord }) => {
+        const pos = Math.max(Math.round((w.x0 - base) / charW), prevEnd + 1);
+        prevEnd = pos + chord.length;
+        return { pos, chord };
+      }),
+    };
+  };
 
   // distanza tipica tra righe consecutive: un salto molto più grande = riga vuota (cambio strofa)
   const gaps = [];
@@ -308,6 +339,7 @@ function layoutColumn(words, charW, medH) {
       lines.push(textFromRow(r, charW).line);
       continue;
     }
+    if (r.labelBefore) lines.push({ text: r.labelBefore + ':', chords: [] });
     const chordWords = r.words.map((w) => ({ w, chord: chordFromToken(w.text) })).filter((x) => x.chord);
     const next = rows[i + 1];
     const close = next && !next.isChord && next.y0 - r.y1 < blankGap;
@@ -323,17 +355,9 @@ function layoutColumn(words, charW, medH) {
       prevBottom = next.y1;
       i++;
     } else {
-      const base = Math.min(...chordWords.map((x) => x.w.x0));
-      let prevEnd = -1;
-      lines.push({
-        text: '',
-        chords: chordWords.map(({ w, chord }) => {
-          const pos = Math.max(Math.round((w.x0 - base) / charW), prevEnd + 1);
-          prevEnd = pos + chord.length;
-          return { pos, chord };
-        }),
-      });
+      lines.push(chordOnlyRow(r.words));
     }
+    if (r.extra) lines.push({ text: r.extra.label + ':', chords: [] }, chordOnlyRow(r.extra.tail));
   }
   return trimLines(lines);
 }

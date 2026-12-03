@@ -181,3 +181,22 @@ test('trattini speciali di Word negli accordi', () => {
   assert.equal(lines.length, 1);
   assert.deepEqual(lines[0].chords.map((c) => c.chord), ['Sol', 'La', 'Re', 'Si-']);
 });
+
+test('riga di accordi con indicazione "(Bridge:Si La ...)"', () => {
+  const lines = fromChordsOverLyrics('Re9   La9      Mi Do#- La Mi (Bridge:Si La Mi Re La Si)\nio sarò con te dovunque andrai.');
+  assert.equal(lines[0].text, 'io sarò con te dovunque andrai.');
+  assert.deepEqual(lines[0].chords.map((c) => c.chord), ['Re9', 'La9', 'Mi', 'Do#-', 'La', 'Mi']);
+  assert.equal(lines[1].text, 'Bridge:');
+  assert.deepEqual(lines[2].chords.map((c) => c.chord), ['Si', 'La', 'Mi', 'Re', 'La', 'Si']);
+  assert.equal(lines[2].text, '');
+  // anche dal PDF (parole con coordinate)
+  const W = (text, x0, y0) => ({ text, x0, x1: x0 + text.length * 6, y0, y1: y0 + 11 });
+  const row = 'Re9 La9 Mi Do#- La Mi (Bridge:Si La Mi Re La Si)'.split(' ').map((t, i) => W(t, 10 + i * 40, 100));
+  const lyr = []; let x = 10; for (const t of 'io sarò con te dovunque andrai.'.split(' ')) { lyr.push(W(t, x, 115)); x += (t.length + 1) * 6; }
+  const L = fromLayoutWords([...row, ...lyr]);
+  assert.deepEqual(L.map((l) => l.text), ['io sarò con te dovunque andrai.', 'Bridge:', '']);
+  assert.deepEqual(L[0].chords.map((c) => c.chord), ['Re9', 'La9', 'Mi', 'Do#-', 'La', 'Mi']);
+  assert.deepEqual(L[2].chords.map((c) => c.chord), ['Si', 'La', 'Mi', 'Re', 'La', 'Si']);
+  // il testo normale con i due punti non viene toccato
+  assert.equal(fromChordsOverLyrics('Nota: suonare piano la strofa')[0].chords.length, 0);
+});
