@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseChord, transposeChordString, classifyTokens, fixChordToken, detectKey, keyMajorOf, diatonicChords } from '../public/js/chords.js';
-import { parseChordPro, serializeChordPro, fromChordsOverLyrics, toChordsOverLyrics, fromLayoutWords, extractMeta } from '../public/js/song.js';
+import { parseChordPro, serializeChordPro, fromChordsOverLyrics, toChordsOverLyrics, fromLayoutWords, extractMeta, joinFragments } from '../public/js/song.js';
 
 const tr = (c, shift, extra = {}) => {
   const key = detectKey([c]);
@@ -163,4 +163,21 @@ test('PDF in maiuscoletto: accordi spezzati, parentesi, titolo e autore', () => 
   assert.equal(m.title, 'A braccia aperte');
   assert.equal(m.artist, 'Emanuele Fossi');
   assert.equal(m.lines.length, 1);
+});
+
+test('PDF con grassetto finto: testo doppio non raddoppia i trattini', () => {
+  const W = (text, x0, x1, y0 = 100) => ({ text, x0, x1, y0, y1: y0 + 10 });
+  const out = joinFragments([W('SI', 50, 60), W('-', 60, 63), W('-', 60.4, 63.4), W('SOL', 10, 25), W('SOL', 10.4, 25.4)]);
+  assert.deepEqual(out.map((w) => w.text).sort(), ['SI-', 'SOL']);
+  assert.equal(fixChordToken('SI--'), 'SI-');
+  const lines = fromChordsOverLyrics('SOL LA       RE   SI--\nBenedetto Signore, benedetto il tuo nome');
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0].chords.map((c) => c.chord), ['Sol', 'La', 'Re', 'Si-']);
+});
+
+test('trattini speciali di Word negli accordi', () => {
+  for (const t of ['SI-‐', 'SI‑', 'SI-­', 'SI–', 'SI--']) assert.equal(fixChordToken(t), 'SI-', JSON.stringify(t));
+  const lines = fromChordsOverLyrics('SOL  LA       RE   SI‑‐\nBenedetto Signore, benedetto il tuo nome');
+  assert.equal(lines.length, 1);
+  assert.deepEqual(lines[0].chords.map((c) => c.chord), ['Sol', 'La', 'Re', 'Si-']);
 });

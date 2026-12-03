@@ -1,5 +1,5 @@
 // Importazione: PDF (testo o scansione), immagini/foto (OCR), file di testo.
-import { fromLayoutWords, fromChordsOverLyrics, looksLikeChordPro, parseChordPro } from './song.js';
+import { fromLayoutWords, fromChordsOverLyrics, joinFragments, looksLikeChordPro, parseChordPro } from './song.js';
 import { loadBitmap, drawTransformed, enhanceForOcr } from './imaging.js';
 
 const abs = (p) => new URL(p, location.href).href;
@@ -35,6 +35,7 @@ async function pdfPageWords(page) {
   const words = [];
   for (const item of tc.items) {
     if (!item.str || !item.str.trim()) continue;
+    item.str = cleanPdfText(item.str);
     const [a, b, , d, e, f] = item.transform;
     const fontH = Math.hypot(c0(b), c0(d)) || Math.abs(a) || 10;
     const x = e;
@@ -56,37 +57,15 @@ async function pdfPageWords(page) {
   return joinFragments(words);
 }
 
-/**
- * Molti PDF (es. Word con maiuscoletto, pedici, grassetti) spezzano una parola in più pezzi:
- * "S" + "OL", "B" + "RACCIA", "7" + "/SOL". Si riuniscono i pezzi attaccati sulla stessa riga.
- */
-function joinFragments(words) {
-  const sorted = [...words].sort((a, b) => a.x0 - b.x0);
-  const out = [];
-  for (const w of sorted) {
-    const h = w.y1 - w.y0;
-    let best = null;
-    for (const r of out) {
-      const minH = Math.min(h, r.y1 - r.y0);
-      const overlap = Math.min(w.y1, r.y1) - Math.max(w.y0, r.y0);
-      const gap = w.x0 - r.x1;
-      if (overlap >= minH * 0.3 && gap > -minH * 0.3 && gap < Math.max(h, r.y1 - r.y0) * 0.1) {
-        if (!best || Math.abs(gap) < Math.abs(best.gap)) best = { r, gap };
-      }
-    }
-    if (best) {
-      const r = best.r;
-      r.text += w.text;
-      r.x1 = Math.max(r.x1, w.x1);
-      // la riga è quella del pezzo più grande (i pedici non spostano la parola)
-      if (h > r.y1 - r.y0) { r.y0 = w.y0; r.y1 = w.y1; }
-    } else {
-      out.push({ ...w });
-    }
-  }
-  return out;
-}
 const c0 = (v) => v || 0;
+
+/**
+ * Word usa trattini "speciali" (non divisibile U+2011, sillabazione U+00AD...) che pdf.js
+ * restituisce come caratteri diversi o doppi: "SI-" diventava "SI--" e non era più un accordo.
+ */
+export function cleanPdfText(s) {
+  return s.replace(/\u00AD/g, '').replace(/[\u2010\u2011\u2012\u2212\uFE63\uFF0D]/g, '-').replace(/-{2,}/g, '-');
+}
 
 export async function renderPdfPage(page, scale = 2.5) {
   const viewport = page.getViewport({ scale });

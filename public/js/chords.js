@@ -215,11 +215,13 @@ const FILLER_RE = /^(\||\|\||\/|-|–|x\d+|\(x\d+\)|\d+x|N\.?C\.?|%|:|\.|\.\.\.|
 
 /** Corregge errori tipici dell'OCR sugli accordi ("Arn" -> "Am", "6" -> "G"). */
 export function fixChordToken(tok, aggressive = false) {
-  let t = tok.trim().replace(/♯/g, '#').replace(/♭/g, 'b');
+  let t = tok.trim().replace(/♯/g, '#').replace(/♭/g, 'b')
+    .replace(/[\u2010-\u2013\u2212\uFE63\uFF0D]/g, '-').replace(/\u00AD/g, '').replace(/-{2,}/g, '-');
   if (isChord(t)) return t;
   const stripped = t.replace(/^[([{'"`.,]+|[)\]}'"`.,;:!]+$/g, '');
   const variants = [
     stripped,
+    stripped.replace(/-{2,}/g, '-'), // "SI--" (trattino doppio) -> "SI-"
     stripped.replace(/rn/g, 'm').replace(/nn/g, 'm'),
     stripped.replace(/(?<=^[A-G][#b]?)(?:ni|rm|n)(?=\d*$)/, 'm'),
   ];

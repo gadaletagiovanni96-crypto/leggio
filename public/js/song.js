@@ -419,3 +419,39 @@ export function isSectionLabel(text) {
   if (!t) return false;
   return SECTION_RE.test(t) || (/:$/.test(t) && t.length <= 24);
 }
+
+/**
+ * Molti PDF (es. Word con maiuscoletto, pedici, grassetti) spezzano una parola in più pezzi:
+ * "S" + "OL", "B" + "RACCIA", "7" + "/SOL". Si riuniscono i pezzi attaccati sulla stessa riga.
+ */
+export function joinFragments(words) {
+  const sorted = [...words].sort((a, b) => a.x0 - b.x0);
+  const out = [];
+  for (const w of sorted) {
+    const h = w.y1 - w.y0;
+    let best = null;
+    if (out.some((r) => r.text === w.text && Math.abs(r.x0 - w.x0) < h * 0.3 && Math.abs(r.y0 - w.y0) < h * 0.3)) continue;
+    for (const r of out) {
+      const minH = Math.min(h, r.y1 - r.y0);
+      const overlap = Math.min(w.y1, r.y1) - Math.max(w.y0, r.y0);
+      const gap = w.x0 - r.x1;
+      if (overlap >= minH * 0.3 && gap > -minH * 0.3 && gap < Math.max(h, r.y1 - r.y0) * 0.1) {
+        if (!best || Math.abs(gap) < Math.abs(best.gap)) best = { r, gap };
+      }
+    }
+    if (best) {
+      const r = best.r;
+      // testo ripetuto nello stesso punto (grassetto "finto" di Word disegna il testo due volte):
+      // "SI-" + "-" sovrapposto non deve diventare "SI--"
+      const w0 = w.x1 - w.x0;
+      if (best.gap < 0 && -best.gap >= w0 * 0.5 && r.text.endsWith(w.text)) continue;
+      r.text += w.text;
+      r.x1 = Math.max(r.x1, w.x1);
+      // la riga è quella del pezzo più grande (i pedici non spostano la parola)
+      if (h > r.y1 - r.y0) { r.y0 = w.y0; r.y1 = w.y1; }
+    } else {
+      out.push({ ...w });
+    }
+  }
+  return out;
+}
